@@ -61,6 +61,10 @@
   .assets tfoot td{border-top:1.5px solid var(--ink); font-family:var(--mono); font-variant-numeric:tabular-nums; font-weight:600; padding-top:10px}
   .pill{display:inline-block; font-size:10px; font-family:var(--mono); padding:1px 7px; border-radius:20px; letter-spacing:.02em}
   .pill.port{background:var(--indigo-soft); color:var(--indigo)} .pill.work{background:var(--pounamu-soft); color:var(--pounamu)} .pill.reserve{background:var(--amber-soft); color:#8a6516}
+  .assets input.amt:disabled{background:var(--paper); color:var(--muted); cursor:not-allowed}
+  .amt-ro-hint{font-size:9.5px; color:var(--muted); font-family:var(--mono); margin-top:2px}
+  #fbSplit{margin-top:14px} #fbSplit i{display:block;height:100%}
+  #fbSplit .s0{background:var(--pounamu)} #fbSplit .s1{background:var(--indigo)} #fbSplit .s2{background:var(--amber)} #fbSplit .s3{background:var(--clay)} #fbSplit .s4{background:#6b6f67}
   .splitbar{height:26px; border-radius:8px; overflow:hidden; display:flex; margin:14px 0 6px; max-width:760px; border:1px solid var(--hair)}
   .splitbar i{display:block; height:100%} .splitbar .p{background:var(--indigo)} .splitbar .w{background:var(--pounamu)} .splitbar .r{background:var(--amber)}
   .splitkey{display:flex; gap:20px; font-size:12px; color:var(--muted); font-family:var(--mono)} .splitkey b{color:var(--ink)}
@@ -192,6 +196,7 @@
 
   <div class="tabs" role="tablist">
     <button class="tab" id="tab-assets" role="tab" aria-selected="true">Liquid assets</button>
+    <button class="tab" id="tab-forbar" role="tab" aria-selected="false">Forbar Investments</button>
     <button class="tab" id="tab-assume" role="tab" aria-selected="false">Assumptions</button>
     <button class="tab" id="tab-proj" role="tab" aria-selected="false">Projection</button>
     <button class="tab" id="tab-dash" role="tab" aria-selected="false">Dashboard</button>
@@ -217,6 +222,21 @@
     <button class="btn" id="addAsset" style="margin-top:12px">+ Add asset</button>
     <div class="splitbar" id="splitbar"><i class="p"></i><i class="w"></i><i class="r"></i></div>
     <div class="splitkey"><span>Portfolio <b id="kPort"></b></span><span>Working capital <b id="kWork"></b></span><span>Reserve <b id="kRes"></b></span></div>
+  </section>
+
+  <!-- Forbar Investments -->
+  <section class="panel hidden" id="forbarPanel" role="tabpanel">
+    <p class="eyebrow">Forbar portfolio</p>
+    <h2 class="lead">Investments held by Forbar</h2>
+    <p class="note">Record the value held in each asset class. The total flows straight into the <b>first row</b> of the Liquid assets tab, so update it here and the projection follows. Working capital and the reserve are recorded on the Liquid assets tab as before.</p>
+    <table class="assets" id="forbarTable">
+      <thead><tr><th class="l">Asset class</th><th>Value</th><th>Share</th></tr></thead>
+      <tbody id="forbarBody"></tbody>
+      <tfoot>
+        <tr><td class="l">Total (to Liquid assets row 1)</td><td class="num" id="fbTotal"></td><td></td></tr>
+      </tfoot>
+    </table>
+    <div class="splitbar" id="fbSplit"></div>
   </section>
 
   <!-- Assumptions -->
@@ -375,9 +395,15 @@ const DEF_STRESS = { portReturn:4.5, inflation:3.5, spendGrowth:3.5, endAge:95, 
 /* ---------- State ---------- */
 const KEY = "projection.v1";
 let state = load() || fresh();
+const FORBAR_CATS=[["cash","Cash"],["fixed","Fixed Interest"],["property","Property"],["aus","Australasian Equities"],["global","Global Equities"]];
+function freshForbar(seed){ const o={cash:0,fixed:0,property:0,aus:0,global:0}; if(seed) o.cash=Math.round(+seed||0); return o; }
+function sanitiseForbar(f){ const o=freshForbar(); if(f&&typeof f==="object") FORBAR_CATS.forEach(([k])=>{ o[k]=Math.round(+f[k]||0); }); return o; }
+function forbarTotal(){ return FORBAR_CATS.reduce((s,[k])=>s+(+state.forbar[k]||0),0); }
+function syncForbarToAssets(){ if(state.assets&&state.assets.length) state.assets[0].amount=r0(forbarTotal()); }
 function fresh(){
   return {
     assets: SEED_ASSETS.map(a=>({id:uid(),...a})),
+    forbar: freshForbar(SEED_ASSETS[0] ? SEED_ASSETS[0].amount : 0),
     assume: {...DEF_ASSUME},
     stress: {...DEF_STRESS},
     schedule: JSON.parse(JSON.stringify(SEED_SCHEDULE)),
@@ -386,12 +412,13 @@ function fresh(){
   };
 }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(stateSnapshot())); }catch(e){} if(typeof syncSchedulePush==="function") syncSchedulePush(); }
-function stateSnapshot(){ return {assets:state.assets,assume:state.assume,stress:state.stress,schedule:state.schedule,labels:state.labels,view:state.view,mcSims:state.mcSims,mcBasis:state.mcBasis}; }
+function stateSnapshot(){ return {assets:state.assets,forbar:state.forbar,assume:state.assume,stress:state.stress,schedule:state.schedule,labels:state.labels,view:state.view,mcSims:state.mcSims,mcBasis:state.mcBasis}; }
 function load(){
   try{
     const raw=localStorage.getItem(KEY); if(!raw) return null;
     const s=JSON.parse(raw); const base=fresh();
     if(Array.isArray(s.assets)&&s.assets.length) base.assets=s.assets.map(a=>({id:a.id||uid(),name:a.name||"",amount:+a.amount||0,bucket:["portfolio","working","reserve"].includes(a.bucket)?a.bucket:"working"}));
+    base.forbar = s.forbar ? sanitiseForbar(s.forbar) : freshForbar(base.assets[0]?base.assets[0].amount:0);
     if(s.assume) base.assume={...DEF_ASSUME,...s.assume};
     if(s.stress) base.stress={...DEF_STRESS,...s.stress};
     if(s.schedule) base.schedule=Object.assign(base.schedule,s.schedule);
@@ -490,24 +517,52 @@ function project(a, opts){
 
 /* ---------- Assets tab ---------- */
 function renderAssets(){
+  syncForbarToAssets();
   const body=document.getElementById("assetsBody"); const total=portfolioSeed()+workingSeed()+reserveSeed();
-  body.innerHTML = state.assets.map(a=>{
+  body.innerHTML = state.assets.map((a,idx)=>{
     const share=total>0? a.amount/total : 0;
+    const amtCell = idx===0
+      ? `<td><input class="cell amt" type="number" value="${r0(a.amount)}" aria-label="Amount (from Forbar)" disabled><div class="amt-ro-hint">from Forbar tab</div></td>`
+      : `<td><input class="cell amt" type="number" step="1" min="0" value="${r0(a.amount)}" aria-label="Amount"></td>`;
     return `<tr data-id="${a.id}">
       <td class="l"><input class="nm" value="${(a.name||'').replace(/"/g,'&quot;')}" aria-label="Asset name"></td>
-      <td><input class="cell amt" type="number" step="1" min="0" value="${r0(a.amount)}" aria-label="Amount"></td>
+      ${amtCell}
       <td class="l"><select class="bucket"><option value="portfolio"${a.bucket==='portfolio'?' selected':''}>Portfolio</option><option value="working"${a.bucket==='working'?' selected':''}>Working capital</option><option value="reserve"${a.bucket==='reserve'?' selected':''}>Reserve</option></select></td>
       <td class="num">${pct(share)}</td>
-      <td><button class="delrow" title="Remove" aria-label="Remove ${a.name}">&times;</button></td></tr>`;
+      <td>${idx===0?'':'<button class="delrow" title="Remove" aria-label="Remove '+a.name+'">&times;</button>'}</td></tr>`;
   }).join("");
-  body.querySelectorAll("tr").forEach(tr=>{
+  body.querySelectorAll("tr").forEach((tr,idx)=>{
     const id=tr.dataset.id; const a=state.assets.find(x=>x.id===id);
     tr.querySelector(".nm").addEventListener("input",e=>{ a.name=e.target.value; save(); paintAssetsTotals(); });
-    tr.querySelector(".amt").addEventListener("input",e=>{ a.amount=r0(e.target.value); save(); paintAssetsTotals(); });
+    const amt=tr.querySelector(".amt"); if(amt && !amt.disabled) amt.addEventListener("input",e=>{ a.amount=r0(e.target.value); save(); paintAssetsTotals(); });
     tr.querySelector(".bucket").addEventListener("change",e=>{ a.bucket=e.target.value; save(); renderAssets(); });
-    tr.querySelector(".delrow").addEventListener("click",()=>{ state.assets=state.assets.filter(x=>x.id!==id); save(); renderAssets(); });
+    const del=tr.querySelector(".delrow"); if(del) del.addEventListener("click",()=>{ state.assets=state.assets.filter(x=>x.id!==id); save(); renderAssets(); });
   });
   paintAssetsTotals();
+}
+function renderForbar(){
+  const body=document.getElementById("forbarBody"); const t=forbarTotal();
+  body.innerHTML = FORBAR_CATS.map(([k,lbl])=>`<tr data-k="${k}">
+      <td class="l">${lbl}</td>
+      <td><input class="cell amt" type="number" step="1" min="0" value="${(+state.forbar[k])?r0(state.forbar[k]):''}" aria-label="${lbl} value"></td>
+      <td class="num">${t>0?pct((+state.forbar[k]||0)/t):"-"}</td></tr>`).join("");
+  body.querySelectorAll("tr").forEach(tr=>{
+    const k=tr.dataset.k;
+    tr.querySelector(".amt").addEventListener("input",e=>{
+      const v=parseFloat(e.target.value); state.forbar[k]=isNaN(v)?0:r0(v);
+      syncForbarToAssets(); save();
+      paintForbarTotals(); renderAssets();
+    });
+  });
+  paintForbarTotals();
+}
+function paintForbarTotals(){
+  const t=forbarTotal();
+  document.getElementById("fbTotal").textContent=money(t);
+  const sb=document.getElementById("fbSplit");
+  sb.innerHTML=FORBAR_CATS.map((_,i)=>`<i class="s${i}"></i>`).join("");
+  FORBAR_CATS.forEach(([k],i)=>{ sb.children[i].style.width=(t>0?(+state.forbar[k]||0)/t*100:0)+"%"; });
+  document.querySelectorAll("#forbarBody tr").forEach(tr=>{ const k=tr.dataset.k; tr.querySelector(".num").textContent = t>0?pct((+state.forbar[k]||0)/t):"-"; });
 }
 function paintAssetsTotals(){
   const p=portfolioSeed(), w=workingSeed(), rv=reserveSeed(), t=p+w+rv;
@@ -884,14 +939,15 @@ function renderMC(){
 /* ---------- Tabs + events ---------- */
 function switchTab(t){
   state.tab=t; save();
-  const map={assets:"assetsPanel",assume:"assumePanel",proj:"projPanel",dash:"dashPanel",stress:"stressPanel",mc:"mcPanel"};
+  const map={assets:"assetsPanel",forbar:"forbarPanel",assume:"assumePanel",proj:"projPanel",dash:"dashPanel",stress:"stressPanel",mc:"mcPanel"};
   Object.keys(map).forEach(k=>{ document.getElementById("tab-"+k).setAttribute("aria-selected",k===t); document.getElementById(map[k]).classList.toggle("hidden",k!==t); });
+  if(t==="forbar") renderForbar();
   if(t==="proj") renderProjection();
   if(t==="dash") renderDashboard();
   if(t==="stress") renderStress();
   if(t==="mc") renderMC();
 }
-["assets","assume","proj","dash","stress","mc"].forEach(k=>document.getElementById("tab-"+k).addEventListener("click",()=>switchTab(k)));
+["assets","forbar","assume","proj","dash","stress","mc"].forEach(k=>document.getElementById("tab-"+k).addEventListener("click",()=>switchTab(k)));
 document.getElementById("mcVol").addEventListener("input",e=>{ const v=parseFloat(e.target.value); A().volatility=isNaN(v)?0:v; save(); renderMC(); });
 document.getElementById("mcSims").addEventListener("change",e=>{ const v=parseInt(e.target.value); state.mcSims=isNaN(v)?1000:Math.max(100,Math.min(2000,v)); save(); renderMC(); });
 document.getElementById("mcRun").addEventListener("click",()=>{ mcSeed=(Math.random()*1e9)>>>0; renderMC(); });
@@ -899,12 +955,14 @@ document.getElementById("mcBasis").addEventListener("click",e=>{ const b=e.targe
 document.getElementById("addAsset").addEventListener("click",()=>{ state.assets.push({id:uid(),name:"New asset",amount:0,bucket:"working"}); save(); renderAssets(); });
 document.getElementById("view").addEventListener("click",e=>{ const b=e.target.closest("button[data-v]"); if(!b)return; state.view=b.dataset.v; document.querySelectorAll("#view button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.v===state.view)); save(); renderProjection(); });
 document.getElementById("inflInput").addEventListener("input",e=>{ const v=parseFloat(e.target.value); A().inflation=isNaN(v)?0:v; save(); const fi=document.getElementById("f_inflation"); if(fi) fi.value=A().inflation; renderProjection(); renderDashboard(); });
-document.getElementById("export").addEventListener("click",()=>{ const blob=new Blob([JSON.stringify({assets:state.assets,assume:state.assume,stress:state.stress,schedule:state.schedule,view:state.view},null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="financial-projection.json"; a.click(); URL.revokeObjectURL(a.href); });
+document.getElementById("export").addEventListener("click",()=>{ const blob=new Blob([JSON.stringify(stateSnapshot(),null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="financial-projection.json"; a.click(); URL.revokeObjectURL(a.href); });
 document.getElementById("importBtn").addEventListener("click",()=>document.getElementById("importFile").click());
 document.getElementById("importFile").addEventListener("change",e=>{ const f=e.target.files[0]; if(!f)return; const r=new FileReader();
   r.onload=()=>{ try{ const s=JSON.parse(r.result); const base=fresh();
       if(Array.isArray(s.assets)&&s.assets.length) base.assets=s.assets.map(a=>({id:a.id||uid(),name:a.name||"",amount:+a.amount||0,bucket:["portfolio","working","reserve"].includes(a.bucket)?a.bucket:"working"}));
+      base.forbar = s.forbar ? sanitiseForbar(s.forbar) : freshForbar(base.assets[0]?base.assets[0].amount:0);
       if(s.assume) base.assume={...DEF_ASSUME,...s.assume}; if(s.stress) base.stress={...DEF_STRESS,...s.stress}; if(s.schedule) base.schedule=Object.assign(base.schedule,s.schedule);
+      if(s.labels) base.labels={...base.labels,...s.labels}; if(s.mcSims) base.mcSims=+s.mcSims; if(s.mcBasis) base.mcBasis=s.mcBasis==="cons"?"cons":"base";
       base.view=s.view==="real"?"real":"nominal"; state=base; save(); initFromState();
     }catch(err){ alert("That file could not be read as projection data."); } };
   r.readAsText(f); e.target.value=""; });
@@ -955,6 +1013,7 @@ async function decryptPayload(payload, pass){
 function applySnapshot(s){
   const base=fresh();
   if(Array.isArray(s.assets)&&s.assets.length) base.assets=s.assets.map(a=>({id:a.id||uid(),name:a.name||"",amount:+a.amount||0,bucket:["portfolio","working","reserve"].includes(a.bucket)?a.bucket:"working"}));
+  base.forbar = s.forbar ? sanitiseForbar(s.forbar) : freshForbar(base.assets[0]?base.assets[0].amount:0);
   if(s.assume) base.assume={...DEF_ASSUME,...s.assume};
   if(s.stress) base.stress={...DEF_STRESS,...s.stress};
   if(s.schedule) base.schedule=Object.assign(base.schedule, s.schedule);
@@ -1066,7 +1125,7 @@ document.getElementById("syncEnable").addEventListener("click", async ()=>{
 function rerenderAll(){
   document.querySelectorAll("#view button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.v===state.view));
   document.getElementById("inflInput").value=state.assume.inflation;
-  renderAssets(); renderAssume(); renderProjection(); renderDashboard(); renderStress(); switchTab(state.tab||"assets");
+  renderAssets(); renderForbar(); renderAssume(); renderProjection(); renderDashboard(); renderStress(); switchTab(state.tab||"assets");
 }
 function initFromState(){
   rollForward();
