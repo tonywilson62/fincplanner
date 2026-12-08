@@ -64,6 +64,15 @@
   .assets input.amt:disabled{background:var(--paper); color:var(--muted); cursor:not-allowed}
   .amt-ro-hint{font-size:9.5px; color:var(--muted); font-family:var(--mono); margin-top:2px}
   #fbSplit{margin-top:14px} #fbSplit i{display:block;height:100%}
+  .fb-open{margin-top:22px; max-width:760px; border-top:1px solid var(--hair); padding-top:16px}
+  .fb-open-row{display:flex; flex-wrap:wrap; align-items:center; gap:12px}
+  .fb-open-state{font-family:var(--mono); font-size:13px}
+  .fb-open-state.locked{color:var(--pounamu)} .fb-open-state .clearlink{margin-left:8px; font-family:var(--ui); font-size:12px; color:var(--clay); cursor:pointer; text-decoration:underline}
+  .fb-archive{margin-top:22px; max-width:760px}
+  .fb-archive h3{font-family:var(--display); font-size:15px; font-weight:600; margin:0 0 4px}
+  .fb-archive .arch-row{display:flex; align-items:center; gap:12px; font-family:var(--mono); font-size:12.5px; padding:6px 0; border-bottom:1px solid var(--hair)}
+  .fb-archive .arch-row .yr{font-weight:600; min-width:48px}
+  .fb-archive .arch-dl{font-family:var(--ui); font-size:12px; color:var(--indigo); cursor:pointer; text-decoration:underline; margin-left:auto}
   #fbSplit .s0{background:var(--pounamu)} #fbSplit .s1{background:var(--indigo)} #fbSplit .s2{background:var(--amber)} #fbSplit .s3{background:var(--clay)} #fbSplit .s4{background:#6b6f67}
   .splitbar{height:26px; border-radius:8px; overflow:hidden; display:flex; margin:14px 0 6px; max-width:760px; border:1px solid var(--hair)}
   .splitbar i{display:block; height:100%} .splitbar .p{background:var(--indigo)} .splitbar .w{background:var(--pounamu)} .splitbar .r{background:var(--amber)}
@@ -109,6 +118,8 @@
   .phase.p6{background:var(--indigo-soft);color:var(--indigo)} .phase.p5{background:var(--amber-soft);color:#8a6516} .phase.p4{background:var(--clay-soft);color:var(--clay)} .phase.p0{color:var(--muted)}
   .phase.gnorm{background:var(--indigo-soft);color:var(--indigo)} .phase.graise{background:var(--pounamu-soft);color:#1f4e3b} .phase.gcut{background:var(--clay-soft);color:var(--clay)}
   .phase.bal{background:var(--indigo-soft);color:var(--indigo)} .phase.balneg{background:var(--pounamu-soft);color:#1f4e3b}
+  .phase.stub{background:var(--hair); color:var(--muted)}
+  table.proj tr.stub-row td{background:rgba(192,138,46,.06)}
   .dm-seg{width:100%; margin-bottom:8px} .dm-seg button{flex:1} .dm-note{font-size:11.5px; color:var(--muted); line-height:1.45; margin:0 0 10px}
   .colgroup{font-family:var(--display); font-size:12px; color:var(--muted); text-align:left; padding-top:10px}
 
@@ -237,6 +248,16 @@
       </tfoot>
     </table>
     <div class="splitbar" id="fbSplit"></div>
+
+    <div class="fb-open">
+      <div class="fb-open-row">
+        <button class="btn primary" id="fbSetYB"></button>
+        <span class="fb-open-state" id="fbYBState"></span>
+      </div>
+      <p class="note" id="fbYBNote"></p>
+    </div>
+
+    <div class="fb-archive" id="fbArchive"></div>
   </section>
 
   <!-- Assumptions -->
@@ -381,10 +402,9 @@ const SEED_SCHEDULE = {
 };
 const DEF_ASSUME = {
   startYear:2026, startAge:64, endAge:90,
-  portReturn:5.8, firstYearGrowth:2.96,
+  portReturn:6, reserveReturn:3, workingReturn:0, portYBOverride:null,
   drawStartAge:66, r1:6, phase2Age:75, r2:5, phase3Age:81, r3:4,
   coreStart:45300, spendGrowth:2.5,
-  reserveTarget:100000, reserveReturn:1.0,
   inflation:2.5, volatility:9.0,
   drawMethod:"pct", gInitRate:5, gBand:20, gCut:10, gRaise:10,
   bcWorking:35000, bcReserve:100000
@@ -408,11 +428,12 @@ function fresh(){
     stress: {...DEF_STRESS},
     schedule: JSON.parse(JSON.stringify(SEED_SCHEDULE)),
     labels: {house:"House", kids:"Kids", play:"Play"},
+    archive:{}, valuesAsOf:todayISO(),
     view:"nominal", tab:"assets", mcSims:1000, mcBasis:"base"
   };
 }
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(stateSnapshot())); }catch(e){} if(typeof syncSchedulePush==="function") syncSchedulePush(); }
-function stateSnapshot(){ return {assets:state.assets,forbar:state.forbar,assume:state.assume,stress:state.stress,schedule:state.schedule,labels:state.labels,view:state.view,mcSims:state.mcSims,mcBasis:state.mcBasis}; }
+function stateSnapshot(){ return {assets:state.assets,forbar:state.forbar,assume:state.assume,stress:state.stress,schedule:state.schedule,labels:state.labels,archive:state.archive,valuesAsOf:state.valuesAsOf,view:state.view,mcSims:state.mcSims,mcBasis:state.mcBasis}; }
 function load(){
   try{
     const raw=localStorage.getItem(KEY); if(!raw) return null;
@@ -425,6 +446,8 @@ function load(){
     if(s.labels) base.labels={...base.labels,...s.labels};
     if(s.mcSims) base.mcSims=+s.mcSims;
     if(s.mcBasis) base.mcBasis=s.mcBasis==="cons"?"cons":"base";
+    if(s.archive&&typeof s.archive==="object") base.archive=s.archive;
+    if(s.valuesAsOf) base.valuesAsOf=s.valuesAsOf;
     base.view=s.view==="real"?"real":"nominal";
     return base;
   }catch(e){ return null; }
@@ -437,6 +460,25 @@ function money(n){ const neg=n<0; return (neg?"-$":"$")+Math.abs(Math.round(n)).
 function moneyShort(n){ const a=Math.abs(n),s=n<0?"-":""; if(a>=1e6)return s+"$"+(a/1e6).toFixed(2)+"m"; if(a>=1e3)return s+"$"+Math.round(a/1e3)+"k"; return s+"$"+Math.round(a); }
 function pct(n){ return (n*100).toFixed(1)+"%"; }
 const A=()=>state.assume;
+function todayISO(){ return new Date().toISOString().slice(0,10); }
+function stampValues(){ state.valuesAsOf=todayISO(); }
+function startYearReturnFraction(){
+  // fraction of the start (current) year still to come, from the date values were last updated
+  const sy=+A().startYear;
+  const y0=new Date(sy,0,1).getTime(), y1=new Date(sy+1,0,1).getTime(), span=y1-y0;
+  let t=Date.now();
+  if(state.valuesAsOf){ const p=Date.parse(state.valuesAsOf+"T00:00:00"); if(!isNaN(p)) t=p; }
+  if(t<y0) t=y0;        // values dated before this year: treat whole year as still to come
+  if(t>=y1) return 0;   // values dated after this year
+  return (y1-t)/span;
+}
+function adoptBucketReturns(){
+  // one-time adoption of the 6/3/0 after-tax bucket-return basis (respects later edits)
+  if(state.assume.ratesBasis!=="bucket-6-3-0"){
+    state.assume.portReturn=6; state.assume.reserveReturn=3; state.assume.workingReturn=0;
+    state.assume.ratesBasis="bucket-6-3-0"; save();
+  }
+}
 function portfolioSeed(){ return sum(state.assets.filter(a=>a.bucket==="portfolio").map(a=>a.amount)); }
 function workingSeed(){ return sum(state.assets.filter(a=>a.bucket==="working").map(a=>a.amount)); }
 function reserveSeed(){ return sum(state.assets.filter(a=>a.bucket==="reserve").map(a=>a.amount)); }
@@ -462,21 +504,35 @@ function project(a, opts){
   a=a||A(); opts=opts||{}; const sy=+a.startYear, sa=+a.startAge, ea=+a.endAge;
   const n=Math.max(0, ea-sa);
   const shockPct=opts.shock&&+opts.shock.pct?+opts.shock.pct:0, shockAge=opts.shock?+opts.shock.age:null;
-  const rows=[]; let portYB=portfolioSeed(), prevWork=0, prevRes=0, gWithdraw=null;
+  const ov=(a.portYBOverride!=null && a.portYBOverride!=="") ? +a.portYBOverride : null;
+  const frac0=startYearReturnFraction();
+  const rows=[]; let portYB=(ov!=null?ov:portfolioSeed()), prevWork=0, prevRes=0, gWithdraw=null;
   for(let i=0;i<=n;i++){
     const year=sy+i, age=sa+i;
-    let g=(i===0? +a.firstYearGrowth : +a.portReturn)/100;
-    if(opts.returns && i>0 && opts.returns[i]!=null) g=opts.returns[i];   // Monte Carlo path
-    const afterGrowth=portYB*(1+g); const growthAmt=afterGrowth-portYB;
     const sc=sched(year, +a.spendGrowth); const oneoff=+sc.oneoff||0;
     const core=(+a.coreStart)*Math.pow(1+(+a.spendGrowth)/100, i);
     const house=+sc.house||0, kids=+sc.kids||0, play=+sc.play||0, sup=+sc.super||0, earn=+sc.earn||0;
     const totalSpend=core+house+kids+play;
     const method=a.drawMethod||"pct", infl=(+a.inflation)/100;
+    if(i===0){
+      // Current-year stub: entered actuals grown pro-rata by bucket return (portfolio/reserve/working); no income, spend or drawdown
+      const growthAmt=portYB*((+a.portReturn)/100)*frac0;
+      const portYE=portYB+growthAmt;
+      let working, reserve;
+      if(method==="balance"){ working=(+a.bcWorking); reserve=(+a.bcReserve); }
+      else { working=workingSeed()*(1+((+a.workingReturn)/100)*frac0); reserve=reserveSeed()*(1+((+a.reserveReturn)/100)*frac0); }
+      const netWorth=portYE+working+reserve;
+      rows.push({year,age,portYB,growthAmt,draw:0,oneoff:0,portYE,sup:0,earn:0,totalIncome:0,core:0,house:0,kids:0,play:0,totalSpend:0,working,reserve,netWorth,phase:"stub",rate:0,stub:true,frac:frac0});
+      portYB=portYE; prevWork=working; prevRes=reserve;
+      continue;
+    }
+    let g=(+a.portReturn)/100;
+    if(opts.returns && opts.returns[i]!=null) g=opts.returns[i];   // Monte Carlo path
+    const afterGrowth=portYB*(1+g); const growthAmt=afterGrowth-portYB;
     let rate=0, phase="p0", draw=0, working, reserve;
     if(method==="balance"){
       const wc=(+a.bcWorking)*Math.pow(1+infl,i);
-      const dWC = i===0 ? 0 : wc-(+a.bcWorking)*Math.pow(1+infl,i-1);   // working-capital inflation top-up
+      const dWC = wc-(+a.bcWorking)*Math.pow(1+infl,i-1);   // working-capital inflation top-up
       draw = totalSpend + dWC - sup - earn;                             // balancing figure (may be negative)
       working = wc; reserve = (+a.bcReserve)*Math.pow(1+infl,i);
       rate = portYB>0 ? draw/portYB : 0; phase = draw>=0 ? "bal" : "balneg";
@@ -505,8 +561,8 @@ function project(a, opts){
     if(shockPct && shockAge===age) portYE*=(1-shockPct/100);   // one-off market shock
     const totalIncome=draw+sup+earn;
     if(method!=="balance"){
-      if(i===0){ working=workingSeed()+(totalIncome-totalSpend); reserve=reserveSeed(); }
-      else { working=prevWork+(totalIncome-totalSpend); reserve=prevRes*(1+(+a.reserveReturn)/100); }
+      working=prevWork*(1+((+a.workingReturn)/100))+(totalIncome-totalSpend);
+      reserve=prevRes*(1+(+a.reserveReturn)/100);
     }
     const netWorth=portYE+working+reserve;
     rows.push({year,age,portYB,growthAmt,draw,oneoff,portYE,sup,earn,totalIncome,core,house,kids,play,totalSpend,working,reserve,netWorth,phase,rate});
@@ -534,7 +590,7 @@ function renderAssets(){
   body.querySelectorAll("tr").forEach((tr,idx)=>{
     const id=tr.dataset.id; const a=state.assets.find(x=>x.id===id);
     tr.querySelector(".nm").addEventListener("input",e=>{ a.name=e.target.value; save(); paintAssetsTotals(); });
-    const amt=tr.querySelector(".amt"); if(amt && !amt.disabled) amt.addEventListener("input",e=>{ a.amount=r0(e.target.value); save(); paintAssetsTotals(); });
+    const amt=tr.querySelector(".amt"); if(amt && !amt.disabled) amt.addEventListener("input",e=>{ a.amount=r0(e.target.value); stampValues(); save(); paintAssetsTotals(); });
     tr.querySelector(".bucket").addEventListener("change",e=>{ a.bucket=e.target.value; save(); renderAssets(); });
     const del=tr.querySelector(".delrow"); if(del) del.addEventListener("click",()=>{ state.assets=state.assets.filter(x=>x.id!==id); save(); renderAssets(); });
   });
@@ -550,11 +606,37 @@ function renderForbar(){
     const k=tr.dataset.k;
     tr.querySelector(".amt").addEventListener("input",e=>{
       const v=parseFloat(e.target.value); state.forbar[k]=isNaN(v)?0:r0(v);
-      syncForbarToAssets(); save();
-      paintForbarTotals(); renderAssets();
+      syncForbarToAssets(); stampValues(); save();
+      paintForbarTotals(); renderAssets(); renderForbarOpening();
     });
   });
-  paintForbarTotals();
+  paintForbarTotals(); renderForbarOpening(); renderArchive();
+}
+function renderForbarOpening(){
+  const sy=+A().startYear, t=forbarTotal();
+  const ov=(A().portYBOverride!=null && A().portYBOverride!=="") ? +A().portYBOverride : null;
+  const btn=document.getElementById("fbSetYB"); if(!btn) return;
+  btn.textContent = `Set as ${sy} opening portfolio (${money(t)})`;
+  const st=document.getElementById("fbYBState");
+  if(ov!=null){
+    st.className="fb-open-state locked";
+    st.innerHTML = `Opening portfolio for ${sy} locked at <b>${money(ov)}</b>.<span class="clearlink" id="fbClearYB">Clear</span>`;
+    const cl=document.getElementById("fbClearYB"); if(cl) cl.addEventListener("click",()=>{ A().portYBOverride=null; save(); renderProjection(); renderDashboard(); renderForbarOpening(); });
+  } else {
+    st.className="fb-open-state";
+    st.innerHTML = `Projection currently opens the portfolio from the Liquid assets total (<b>${money(portfolioSeed())}</b>).`;
+  }
+  document.getElementById("fbYBNote").textContent = "Use this at the start of a year once you have your actual Forbar balances. It fixes the projection's year-begin portfolio at the total above, independent of the asset rows. Clearing it returns to the Liquid assets portfolio total.";
+}
+function renderArchive(){
+  const el=document.getElementById("fbArchive"); if(!el) return;
+  const yrs=Object.keys(state.archive||{}).map(Number).sort((a,b)=>b-a);
+  if(!yrs.length){ el.innerHTML=`<h3>Archived years</h3><p class="note">None yet. At the start of each calendar year, the previous year's plan is archived here automatically.</p>`; return; }
+  el.innerHTML=`<h3>Archived years</h3>`+yrs.map(y=>`<div class="arch-row"><span class="yr">${y}</span><span>plan snapshot</span><span class="arch-dl" data-y="${y}">Download</span></div>`).join("");
+  el.querySelectorAll(".arch-dl").forEach(a=>a.addEventListener("click",()=>{
+    const y=a.dataset.y; const blob=new Blob([JSON.stringify(state.archive[y],null,2)],{type:"application/json"});
+    const u=document.createElement("a"); u.href=URL.createObjectURL(blob); u.download=`financial-projection-${y}.json`; u.click(); URL.revokeObjectURL(u.href);
+  }));
 }
 function paintForbarTotals(){
   const t=forbarTotal();
@@ -593,10 +675,9 @@ function assumeCards(){
     : {h:"Drawdown", method:true, items:[["drawStartAge","Drawdown starts at age",""],["r1","Phase 1 rate","%"],["phase2Age","Phase 2 from age",""],["r2","Phase 2 rate","%"],["phase3Age","Phase 3 from age",""],["r3","Phase 3 rate","%"]]};
   return [
     {h:"Timeline", items:[["startYear","Start year",""],["startAge","Start age",""],["endAge","Project to age",""]]},
-    {h:"Portfolio growth", items:[["portReturn","Net return","%"],["firstYearGrowth","First-year growth","%"]]},
+    {h:"Asset-class returns (after tax)", items:[["portReturn","Portfolio","%"],["reserveReturn","Reserve","%"],["workingReturn","Working capital","%"]]},
     draw,
     {h:"Spending", items:[["coreStart","Core spend (start year)","$"],["spendGrowth","Spending growth","%"]]},
-    {h:"Emergency reserve", items:[["reserveReturn","Reserve return","%"]]},
     {h:"Inflation", items:[["inflation","For 2026-dollar view","%"]]},
   ];
 }
@@ -627,13 +708,14 @@ function updateProjDerived(){
   rows.forEach(r=>{
     const tr=document.querySelector(`#projBody tr[data-y="${r.year}"]`); if(!tr) return;
     const set=(sel,val)=>{ const el=tr.querySelector(sel); if(el) el.textContent=val; };
+    const dash="–";
     set(".c-portYB", money(r.portYB*f(r.year)));
     set(".c-growth", money(r.growthAmt*f(r.year)));
-    set(".c-draw", r.draw?money(r.draw*f(r.year)):'-');
+    set(".c-draw", r.stub?dash:(r.draw?money(r.draw*f(r.year)):'-'));
     set(".c-portYE", money(r.portYE*f(r.year)));
-    set(".c-income", money(r.totalIncome*f(r.year)));
-    set(".c-core", money(r.core*f(r.year)));
-    set(".c-spend", money(r.totalSpend*f(r.year)));
+    set(".c-income", r.stub?dash:money(r.totalIncome*f(r.year)));
+    set(".c-core", r.stub?dash:money(r.core*f(r.year)));
+    set(".c-spend", r.stub?dash:money(r.totalSpend*f(r.year)));
     set(".c-working", money(r.working*f(r.year)));
     set(".c-reserve", money(r.reserve*f(r.year)));
     set(".c-net", money(r.netWorth*f(r.year)));
@@ -661,15 +743,17 @@ function renderProjection(){
     inp.addEventListener("input",e=>{ if(!state.labels) state.labels={house:"House",kids:"Kids",play:"Play"}; state.labels[e.target.dataset.lk]=e.target.value; save(); });
   });
   const body=document.getElementById("projBody");
-  const ed=(y,key,val)=> real
-      ? `<td class="num">${money(val*f(y))}</td>`
-      : `<td><input class="cell" type="number" step="1" data-y="${y}" data-k="${key}" value="${r0(val)}" aria-label="${key} ${y}"></td>`;
-  body.innerHTML = rows.map(r=>`<tr data-y="${r.year}">
-      <td class="l sticky num">${r.year}</td><td class="num">${r.age} <span class="phase ${r.phase}">${r.phase==='p0'?'-':(r.rate*100).toFixed(0)+'%'}</span></td>
+  const dash="–";
+  const ed=(r,key,val)=> (real||r.stub)
+      ? `<td class="num">${r.stub?dash:money(val*f(r.year))}</td>`
+      : `<td><input class="cell" type="number" step="1" data-y="${r.year}" data-k="${key}" value="${r0(val)}" aria-label="${key} ${r.year}"></td>`;
+  const col=(r,v)=> r.stub ? dash : money(v*f(r.year));
+  body.innerHTML = rows.map(r=>`<tr data-y="${r.year}"${r.stub?' class="stub-row"':''}>
+      <td class="l sticky num">${r.year}</td><td class="num">${r.age} <span class="phase ${r.stub?'stub':r.phase}">${r.stub?'part-yr':(r.phase==='p0'?'-':(r.rate*100).toFixed(0)+'%')}</span></td>
       <td class="num sec-port c-portYB">${money(r.portYB*f(r.year))}</td><td class="num sec-port c-growth">${money(r.growthAmt*f(r.year))}</td>
-      <td class="num sec-port c-draw">${r.draw?money(r.draw*f(r.year)):'-'}</td>${ed(r.year,'oneoff',r.oneoff)}<td class="num sec-port c-portYE">${money(r.portYE*f(r.year))}</td>
-      ${ed(r.year,'super',r.sup)}${ed(r.year,'earn',r.earn)}<td class="num c-income">${money(r.totalIncome*f(r.year))}</td>
-      <td class="num c-core">${money(r.core*f(r.year))}</td>${ed(r.year,'house',r.house)}${ed(r.year,'kids',r.kids)}${ed(r.year,'play',r.play)}<td class="num c-spend">${money(r.totalSpend*f(r.year))}</td>
+      <td class="num sec-port c-draw">${r.stub?dash:(r.draw?money(r.draw*f(r.year)):'-')}</td>${ed(r,'oneoff',r.oneoff)}<td class="num sec-port c-portYE">${money(r.portYE*f(r.year))}</td>
+      ${ed(r,'super',r.sup)}${ed(r,'earn',r.earn)}<td class="num c-income">${col(r,r.totalIncome)}</td>
+      <td class="num c-core">${col(r,r.core)}</td>${ed(r,'house',r.house)}${ed(r,'kids',r.kids)}${ed(r,'play',r.play)}<td class="num c-spend">${col(r,r.totalSpend)}</td>
       <td class="num sec-save c-working">${money(r.working*f(r.year))}</td><td class="num sec-save c-reserve">${money(r.reserve*f(r.year))}</td>
       <td class="num net c-net">${money(r.netWorth*f(r.year))}</td></tr>`).join("");
   if(!real){
@@ -688,7 +772,11 @@ function renderProjection(){
   const _dd = _m==="balance" ? `Working capital ($${Math.round(+A().bcWorking).toLocaleString("en-NZ")}) and reserve ($${Math.round(+A().bcReserve).toLocaleString("en-NZ")}) grow with inflation; the portfolio drawdown is the balancing figure so income covers spending plus the working-capital top-up`
     : _m==="guardrails" ? `Drawdown follows a guardrails rule: a ${A().gInitRate}% initial rate lifted by inflation each year, cut ${A().gCut}% or raised ${A().gRaise}% when the withdrawal rate moves outside plus or minus ${A().gBand}% of the initial rate`
     : `Drawdown is taken as a percent of the year-begin portfolio (${A().r1}/${A().r2}/${A().r3} by age band)`;
-  document.getElementById("projFoot").innerHTML = `Net worth is year-end portfolio plus working capital plus emergency reserve. ${_dd}. Projection runs ${rows[0].year} to ${last.year}.`;
+  const _ovn=(A().portYBOverride!=null && A().portYBOverride!=="") ? ` Opening portfolio for ${rows[0].year} is set from the Forbar tab (${money(+A().portYBOverride)}).` : "";
+  const _ret=`Returns are applied by asset class, after tax: portfolio ${A().portReturn}%, reserve ${A().reserveReturn}%, working capital ${A().workingReturn}%.`;
+  const _frac=Math.round((rows[0].frac||0)*100);
+  const _g=`${rows[0].year} is a part-year "stub": the entered actual balances earn only a pro-rata share of the annual return (${_frac}% of the year still to run from your values' as-of date of ${state.valuesAsOf||todayISO()}), with no income, spending or drawdown; its year-end values seed ${rows[0].year+1}, which runs on full-year returns and cash flows.`;
+  document.getElementById("projFoot").innerHTML = `Net worth is year-end portfolio plus working capital plus emergency reserve. ${_ret} ${_dd}. ${_g}${_ovn} Projection runs ${rows[0].year} to ${last.year}.`;
 }
 
 /* ---------- Charts (hand-drawn SVG) ---------- */
@@ -953,6 +1041,7 @@ document.getElementById("mcSims").addEventListener("change",e=>{ const v=parseIn
 document.getElementById("mcRun").addEventListener("click",()=>{ mcSeed=(Math.random()*1e9)>>>0; renderMC(); });
 document.getElementById("mcBasis").addEventListener("click",e=>{ const b=e.target.closest("button[data-b]"); if(!b)return; state.mcBasis=b.dataset.b; save(); renderMC(); });
 document.getElementById("addAsset").addEventListener("click",()=>{ state.assets.push({id:uid(),name:"New asset",amount:0,bucket:"working"}); save(); renderAssets(); });
+document.getElementById("fbSetYB").addEventListener("click",()=>{ A().portYBOverride=r0(forbarTotal()); stampValues(); save(); renderProjection(); renderDashboard(); renderForbarOpening(); });
 document.getElementById("view").addEventListener("click",e=>{ const b=e.target.closest("button[data-v]"); if(!b)return; state.view=b.dataset.v; document.querySelectorAll("#view button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.v===state.view)); save(); renderProjection(); });
 document.getElementById("inflInput").addEventListener("input",e=>{ const v=parseFloat(e.target.value); A().inflation=isNaN(v)?0:v; save(); const fi=document.getElementById("f_inflation"); if(fi) fi.value=A().inflation; renderProjection(); renderDashboard(); });
 document.getElementById("export").addEventListener("click",()=>{ const blob=new Blob([JSON.stringify(stateSnapshot(),null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="financial-projection.json"; a.click(); URL.revokeObjectURL(a.href); });
@@ -963,6 +1052,8 @@ document.getElementById("importFile").addEventListener("change",e=>{ const f=e.t
       base.forbar = s.forbar ? sanitiseForbar(s.forbar) : freshForbar(base.assets[0]?base.assets[0].amount:0);
       if(s.assume) base.assume={...DEF_ASSUME,...s.assume}; if(s.stress) base.stress={...DEF_STRESS,...s.stress}; if(s.schedule) base.schedule=Object.assign(base.schedule,s.schedule);
       if(s.labels) base.labels={...base.labels,...s.labels}; if(s.mcSims) base.mcSims=+s.mcSims; if(s.mcBasis) base.mcBasis=s.mcBasis==="cons"?"cons":"base";
+      if(s.archive&&typeof s.archive==="object") base.archive=s.archive;
+      if(s.valuesAsOf) base.valuesAsOf=s.valuesAsOf;
       base.view=s.view==="real"?"real":"nominal"; state=base; save(); initFromState();
     }catch(err){ alert("That file could not be read as projection data."); } };
   r.readAsText(f); e.target.value=""; });
@@ -973,13 +1064,20 @@ document.getElementById("reset").addEventListener("click",()=>{ if(confirm("Rese
   wrap.addEventListener("scroll",function(){ if(lock)return; lock=true; top.scrollLeft=wrap.scrollLeft; lock=false; });
 })();
 /* ---------- Init ---------- */
+function archiveSnapshot(forYear){
+  const snap=stateSnapshot(); delete snap.archive;
+  snap.archivedYear=forYear; snap.archivedAt=Date.now();
+  return snap;
+}
 function rollForward(){
   const cy=new Date().getFullYear(); const sy=+state.assume.startYear;
   if(cy>sy){
     const d=cy-sy;
+    if(!state.archive) state.archive={};
+    if(!state.archive[sy]) state.archive[sy]=archiveSnapshot(sy);   // keep the previous year's plan before re-anchoring
     state.assume.startAge=(+state.assume.startAge)+d;
     state.assume.coreStart=Math.round((+state.assume.coreStart)*Math.pow(1+(+state.assume.spendGrowth)/100, d));
-    state.assume.firstYearGrowth=+state.assume.portReturn;
+    state.assume.portYBOverride=null;   // new year: re-enter the opening portfolio from Forbar
     state.assume.startYear=cy; save();
   }
 }
@@ -1020,6 +1118,8 @@ function applySnapshot(s){
   if(s.labels) base.labels={...base.labels,...s.labels};
   if(s.mcSims) base.mcSims=+s.mcSims;
   if(s.mcBasis) base.mcBasis=s.mcBasis==="cons"?"cons":"base";
+  if(s.archive&&typeof s.archive==="object") base.archive=s.archive;
+  if(s.valuesAsOf) base.valuesAsOf=s.valuesAsOf;
   base.view=s.view==="real"?"real":"nominal";
   return base;
 }
@@ -1128,9 +1228,11 @@ function rerenderAll(){
   renderAssets(); renderForbar(); renderAssume(); renderProjection(); renderDashboard(); renderStress(); switchTab(state.tab||"assets");
 }
 function initFromState(){
+  if(!state.valuesAsOf) state.valuesAsOf=todayISO();
+  adoptBucketReturns();
   rollForward();
   rerenderAll();
-  document.getElementById("foot").innerHTML=`Seeded from your liquid assets and 6-5-4 worksheets. Figures save automatically in this browser; Export keeps a portable backup. This is a planning model, not financial advice.`;
+  document.getElementById("foot").innerHTML=`Projections re-base each calendar year from your actual balances, running to age 90. Returns apply by asset class (portfolio 6%, reserve 3%, working 0%, all editable). Figures save automatically and sync across your devices; Export keeps a backup. This is a planning model, not financial advice.`;
   if(typeof syncInit==="function") syncInit();
 }
 initFromState();
