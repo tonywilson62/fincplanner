@@ -414,7 +414,7 @@ const DEF_STRESS = { portReturn:4.5, inflation:3.5, spendGrowth:3.5, endAge:95, 
 
 /* ---------- State ---------- */
 const KEY = "projection.v1";
-let state = load() || fresh();
+let state;   // assigned below, after FORBAR_CATS and fresh()/load() helpers are initialised (avoids a temporal-dead-zone throw that silently reseeded saved data)
 const FORBAR_CATS=[["cash","Cash"],["fixed","Fixed Interest"],["property","Property"],["aus","Australasian Equities"],["global","Global Equities"]];
 function freshForbar(seed){ const o={cash:0,fixed:0,property:0,aus:0,global:0}; if(seed) o.cash=Math.round(+seed||0); return o; }
 function sanitiseForbar(f){ const o=freshForbar(); if(f&&typeof f==="object") FORBAR_CATS.forEach(([k])=>{ o[k]=Math.round(+f[k]||0); }); return o; }
@@ -432,6 +432,7 @@ function fresh(){
     view:"nominal", tab:"assets", mcSims:1000, mcBasis:"base"
   };
 }
+state = load() || fresh();
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(stateSnapshot())); }catch(e){} if(typeof syncSchedulePush==="function") syncSchedulePush(); }
 function stateSnapshot(){ return {assets:state.assets,forbar:state.forbar,assume:state.assume,stress:state.stress,schedule:state.schedule,labels:state.labels,archive:state.archive,valuesAsOf:state.valuesAsOf,view:state.view,mcSims:state.mcSims,mcBasis:state.mcBasis}; }
 function load(){
@@ -1221,6 +1222,8 @@ document.getElementById("syncEnable").addEventListener("click", async ()=>{
     }
   }catch(e){ setSyncStatus("offline"); msg.textContent="Could not reach the sync server. If the address bar starts with file:// you are on a local copy - open your deployed https://...netlify.app address instead. Otherwise you may be offline; it will retry."; }
 });
+// Flush a pending push promptly when the tab is hidden, instead of waiting out the debounce
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="hidden"){ const c=syncCfg(); if(c&&c.enabled&&c.dirty){ clearTimeout(syncPushTimer); syncPush(false); } } });
 
 function rerenderAll(){
   document.querySelectorAll("#view button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.v===state.view));
